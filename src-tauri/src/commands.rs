@@ -12,7 +12,6 @@ use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
-use uuid::Uuid;
 
 const RELATION_FRIEND: i32 = 0b0001;
 const RELATION_BLOCKED: i32 = 0b0010;
@@ -34,7 +33,6 @@ pub async fn password_login(
     username: String,
     password: String,
     server_url: Option<String>,
-    device_id: Option<String>,
 ) -> Result<(), errors::CommandError> {
     let state = app.state::<PrivchatAppState>();
     let client = state.get_or_create_client().await?;
@@ -55,7 +53,7 @@ pub async fn password_login(
 
     client.connect().await.map_err(|e| anyhow!(e.to_string()))?;
 
-    let dev = device_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+    let dev = state.device_id()?;
     let login = client
         .login(username.clone(), password, dev.clone())
         .await
@@ -97,7 +95,6 @@ pub async fn password_register(
     username: String,
     password: String,
     server_url: Option<String>,
-    device_id: Option<String>,
 ) -> Result<(), errors::CommandError> {
     let state = app.state::<PrivchatAppState>();
     let client = state.get_or_create_client().await?;
@@ -118,7 +115,7 @@ pub async fn password_register(
 
     client.connect().await.map_err(|e| anyhow!(e.to_string()))?;
 
-    let dev = device_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+    let dev = state.device_id()?;
     let register = client
         .register(username.clone(), password, dev.clone())
         .await

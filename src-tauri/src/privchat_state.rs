@@ -52,6 +52,30 @@ impl PrivchatAppState {
         *guard = None;
     }
 
+    /// This install's device id: a random UUID v4 (lowercase, hyphenated) created once and kept
+    /// in the data directory, so every login and register is the same device. A stored value in
+    /// any other form is a corrupt store and fails instead of being replaced.
+    pub fn device_id(&self) -> Result<String> {
+        let path = self.data_dir.join("device_id");
+        match std::fs::read_to_string(&path) {
+            Ok(saved) => {
+                let saved = saved.trim();
+                if !is_canonical_device_id(saved) {
+                    return Err(anyhow!("the stored device id is not a canonical UUID v4: {}", path.display()));
+                }
+                Ok(saved.to_owned())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir_all(&self.data_dir)
+                    .with_context(|| format!("failed to create {}", self.data_dir.display()))?;
+                let id = uuid::Uuid::new_v4().to_string();
+                std::fs::write(&path, &id).with_context(|| format!("failed to write {}", path.display()))?;
+                Ok(id)
+            }
+            Err(e) => Err(e).with_context(|| format!("failed to read {}", path.display())),
+        }
+    }
+
     pub fn load_session(&self) -> Result<Option<SavedSession>> {
         read_json_file(&self.auth_file)
     }
@@ -126,4 +150,33 @@ fn parse_server_endpoint(url: &str) -> Result<ServerEndpoint> {
         path,
         use_tls,
     })
+}
+
+/// The device id format every PrivChat / Weey client and server uses.
+pub fn is_canonical_device_id(id: &str) -> bool {
+    uuid::Uuid::parse_str(id).is_ok_and(|u| {
+        u.get_version() == Some(uuid::Version::Random)
+            && u.get_variant() == uuid::Variant::RFC4122
+            && u.hyphenated().to_string() == id
+    })
+}
+
+#[cfg(test)]
+mod device_id_tests {
+    use super::*;
+
+    #[test]
+    fn the_device_id_is_created_once_and_must_stay_canonical() {
+        let dir = std::env::temp_dir().join(format!("privchat-tauri-devid-{}", uuid::Uuid::new_v4()));
+        let state = PrivchatAppState::new(dir.clone(), "tcp://127.0.0.1:1".into());
+        let first = state.device_id().unwrap();
+        assert!(is_canonical_device_id(&first));
+        assert_eq!(state.device_id().unwrap(), first, "the same device on every login");
+        std::fs::write(dir.join("device_id"), first.to_uppercase()).unwrap();
+        assert!(state.device_id().is_err(), "another form is refused, not replaced");
+        for bad in ["15c5b1ee-02cb-3122-8f0a-6a1c3e2d9b77", "91710a71f3ed4fe58220b96d02a9ce6e", ""] {
+            assert!(!is_canonical_device_id(bad), "{bad}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
